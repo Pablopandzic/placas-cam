@@ -85,7 +85,7 @@ PERFILES = [
             "alto_fecha": 20.0, "sep_fecha_frase": 15.0,
             "alto_frase": 23.0,
             "cruz": {"posicion": "sup_centro", "margen_sup": 10.0,
-                     "ancho": 40.0, "espesor": 5.0, "tramo_superior": 15.0, "alto": 80.0},
+                     "ancho": 40.0, "espesor": 5.0, "tramo_superior": 15.0, "alto": 80.0, "extremos_redondos": True},
             "ubicacion": {"lado": "der", "margen_lateral": 10.0, "margen_inf": 10.0,
                           "alto_sector": None, "alto_numero": 20.0},
         },

@@ -9,7 +9,7 @@ Reglas del taller:
 Parque Memorial no pasa por aca: lo sigue resolviendo core/layout.py.
 """
 import re
-from shapely.geometry import box
+from shapely.geometry import box, LineString
 from shapely.affinity import translate, scale
 from shapely.ops import unary_union
 from core.text_geom import text_to_geom
@@ -56,12 +56,18 @@ def _apilar(items, alto, factor, eje_x, y_tope, sep):
     return geoms, base
 
 
-def _cruz_maciza(ancho, alto, espesor, tramo_superior):
-    """Cruz maciza; origen en la esquina inferior izquierda de su caja exterior."""
+def _cruz_maciza(ancho, alto, espesor, tramo_superior, redondos=False):
+    """Cruz maciza; origen en la esquina inferior izquierda de su caja exterior.
+    redondos=True: cada extremo termina en un arco de radio espesor/2 (las cotas van de punta a punta)."""
     cx = ancho / 2.0
-    palo = box(cx - espesor / 2.0, 0.0, cx + espesor / 2.0, alto)
     y_sup = alto - tramo_superior
-    travesano = box(0.0, y_sup - espesor, ancho, y_sup)
+    if redondos:
+        r = espesor / 2.0
+        palo = LineString([(cx, r), (cx, alto - r)]).buffer(r, 32)
+        travesano = LineString([(r, y_sup - r), (ancho - r, y_sup - r)]).buffer(r, 32)
+    else:
+        palo = box(cx - espesor / 2.0, 0.0, cx + espesor / 2.0, alto)
+        travesano = box(0.0, y_sup - espesor, ancho, y_sup)
     return unary_union([palo, travesano])
 
 
@@ -100,7 +106,7 @@ def build_plate_cotas(data, perfil):
     simbolos = []
     cruz = c.get("cruz")
     if cruz and "cruz" in simbs:
-        g = _cruz_maciza(cruz["ancho"], cruz["alto"], cruz["espesor"], cruz["tramo_superior"])
+        g = _cruz_maciza(cruz["ancho"], cruz["alto"], cruz["espesor"], cruz["tramo_superior"], cruz.get("extremos_redondos", False))
         x0 = cruz["margen_lateral"] if cruz["posicion"] == "izq" else (W - cruz["ancho"]) / 2.0
         simbolos.append(translate(g, xoff=x0, yoff=H - cruz["margen_sup"] - cruz["alto"]))
     if "dibujo" in simbs:
