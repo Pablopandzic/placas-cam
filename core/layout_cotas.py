@@ -1,8 +1,12 @@
 """Motor de cotas exactas para los perfiles con diagrama de medidas (core/profiles.py).
 
-Cada renglon se ancla por su linea base: el tope de las mayusculas cae en la cota y
-ni las tildes, ni la enie, ni la cola de la Q mueven nada. Parque Memorial no pasa
-por aca: lo sigue resolviendo core/layout.py.
+Reglas del taller:
+- La hoja del cliente manda: cada renglon de la hoja es un renglon de la placa; nunca se unen ni dividen.
+- Una placa lleva nombres (con sus fechas), frases y ubicacion; Q.E.P.D., cruz y dibujos son opcionales.
+  No hay "titulos": una linea como FAMILIA PEREZ es un renglon de nombre mas.
+- Los renglones del mismo tipo comparten la escala (nombres con nombres, fechas con fechas).
+- Cada renglon se ancla por su linea base: tildes, enie y la cola de la Q no mueven nada.
+Parque Memorial no pasa por aca: lo sigue resolviendo core/layout.py.
 """
 import re
 from shapely.geometry import box
@@ -65,20 +69,31 @@ def _limpio(s):
     return re.sub(r"\s+", "", (s or "").strip().strip("."))
 
 
+def _fecha(f, con_ceros):
+    """Fecha con puntos. con_ceros=True -> DD.MM.AAAA; False -> sin ceros a la izquierda."""
+    s = _norm_fecha(f)
+    if not s or not con_ceros:
+        return s
+    partes = s.split(".")
+    if len(partes) == 3:
+        partes = [x.zfill(2) if (i < 2 and x.isdigit()) else x for i, x in enumerate(partes)]
+    return ".".join(partes)
+
+
 def build_plate_cotas(data, perfil):
     c = perfil["cotas"]
     W, H = float(perfil["ancho_mm"]), float(perfil["alto_mm"])
     fuente = FONT_SANS if c.get("fuente", "micross") == "micross" else _get_serif_font()
     eje = float(c["eje_x"])
+    con_ceros = c.get("fecha_con_ceros", True)  # DD.MM.AAAA; Memorial no pasa por este motor
     sep_r = SIN_COTA["sep_renglones"]
     avisos = ["SIN CONFIRMAR: " + t for t in perfil.get("confirmar", [])]
 
     encabezado = _norm_encabezado(data.get("encabezado") or "")
-    titulo = (data.get("titulo_familia") or "").strip().upper()
+    linea_familia = (data.get("titulo_familia") or "").strip().upper()
     dedicatoria = (data.get("dedicatoria") or "").strip().upper()
     personas = [p for p in (data.get("personas") or []) if (p.get("nombre") or "").strip()]
-    modo = data.get("modo_fechas") or "auto"
-    en_linea = (modo == "lado") or (modo == "auto" and len(personas) >= 5)
+    en_linea = (data.get("modo_fechas") or "auto") == "lado"  # la hoja manda: nunca se juntan renglones solos
     simbs = [(data.get(k) or "ninguno").lower() for k in ("simb_izq", "simb_der", "simb_inf")]
 
     # --- Cruz del diagrama (maciza). Se dibuja si la orden lleva cruz en cualquier posicion. ---
@@ -99,7 +114,7 @@ def build_plate_cotas(data, perfil):
 
     textos = []
 
-    # --- Encabezado (si no hay, se reserva su lugar para que el nombre no suba) ---
+    # --- Q.E.P.D. (opcional; si no va, se reserva su lugar para que los nombres no suban) ---
     tope = H - c["encabezado_desde_arriba"]
     items = _natural(fuente, _renglones(encabezado), c["alto_encabezado"])
     if items:
@@ -109,19 +124,14 @@ def build_plate_cotas(data, perfil):
         base = tope - c["alto_encabezado"]
     tope = base - c["sep_encabezado_nombre"]
 
-    # --- Titulo de familia (sin cota en el diagrama) ---
-    items = _natural(fuente, _renglones(titulo), SIN_COTA["alto_titulo"])
-    if items:
-        gs, base = _apilar(items, SIN_COTA["alto_titulo"], _factor(items, ancho_util), eje, tope, sep_r)
-        textos += gs
-        tope = base - SIN_COTA["sep_titulo"]
-
-    # --- Difuntos: una sola escala para todos los nombres ---
+    # --- Renglones de nombre con sus fechas. La linea "FAMILIA ..." es un renglon de nombre mas. ---
     filas = []
+    if _renglones(linea_familia):
+        filas.append((_renglones(linea_familia), ""))
     for p in personas:
         nom = (p.get("nombre") or "").strip().upper()
-        fn = _norm_fecha(p.get("fecha_nac", ""))
-        ff = _norm_fecha(p.get("fecha_fall", ""))
+        fn = _fecha(p.get("fecha_nac", ""), con_ceros)
+        ff = _fecha(p.get("fecha_fall", ""), con_ceros)
         fec = (fn + " " * 6 + ff) if (fn and ff) else (fn or ff)
         if en_linea:
             plano = " ".join(_renglones(nom))
@@ -129,24 +139,26 @@ def build_plate_cotas(data, perfil):
         else:
             filas.append((_renglones(nom), fec))
 
+    # Regla del taller: los renglones del mismo tipo comparten la escala.
     alto_n, alto_f = c["alto_nombre"], c["alto_fecha"]
     naturales = [_natural(fuente, renglones, alto_n) for renglones, _ in filas]
+    naturales_f = [(_natural(fuente, [fec], alto_f * FACTOR_NUMEROS) if fec else []) for _, fec in filas]
     f_nombres = _factor([it for items in naturales for it in items], ancho_util)
+    f_fechas = _factor([it for items in naturales_f for it in items], ancho_util)
 
     base = None
-    for (_, fec), items in zip(filas, naturales):
+    for items, it_f in zip(naturales, naturales_f):
         if items:
             gs, base = _apilar(items, alto_n, f_nombres, eje, tope, sep_r)
             textos += gs
             tope = base - c["sep_nombre_fecha"]
-        it_f = _natural(fuente, [fec], alto_f * FACTOR_NUMEROS) if fec else []
         if it_f:
-            gs, base = _apilar(it_f, alto_f, _factor(it_f, ancho_util), eje, tope, sep_r)
+            gs, base = _apilar(it_f, alto_f, f_fechas, eje, tope, sep_r)
             textos += gs
         if base is not None:
-            tope = base - c["sep_fecha_frase"]  # separacion entre difuntos = fecha -> frase
+            tope = base - c["sep_fecha_frase"]  # separacion entre un nombre (con su fecha) y el siguiente
 
-    # --- Frase / dedicatoria ---
+    # --- Frase ---
     items = _natural(fuente, _renglones(dedicatoria), c["alto_frase"])
     if items:
         gs, base = _apilar(items, c["alto_frase"], _factor(items, ancho_util), eje, tope, sep_r)

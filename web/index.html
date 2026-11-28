@@ -33,7 +33,7 @@
   <div class="container">
     <div class="card">
       <h2>
-        <span>Parque Memorial — CAM</span>
+        <span>Placas CAM</span>
         <span style="font-size:11px;color:#94a3b8;font-weight:400">DXF R2000</span>
       </h2>
 
@@ -281,7 +281,7 @@
       status.textContent = 'Optimizando y leyendo foto...';
 
       try {
-        const fotoLiviana = await comprimirImagen(file, 1400);
+        const fotoLiviana = await comprimirImagen(file, 2400);
         const formData = new FormData();
         formData.append('file', fotoLiviana, 'orden.jpg');
         formData.append('cliente', document.getElementById('cliente').value);

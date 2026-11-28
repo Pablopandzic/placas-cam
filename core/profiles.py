@@ -15,12 +15,22 @@ PENDIENTE = "pendiente"
 
 # Valores que los diagramas no acotan: se usan los mismos que Parque Memorial.
 SIN_COTA = {
-    "alto_titulo": 24.0,     # titulo de familia
-    "sep_titulo": 14.0,      # titulo de familia -> nombre
-    "sep_renglones": 8.0,    # entre renglones de un mismo bloque
+    "sep_renglones": 8.0,    # entre renglones de un mismo bloque (nombre o frase en 2 renglones)
     "margen_texto": 20.0,    # del texto al borde lateral
     "holgura_cruz": 10.0,    # del texto a la cruz lateral
 }
+
+# Regla principal del taller para leer la orden: la hoja del cliente manda.
+OCR_HOJA = (
+    "REGLA PRINCIPAL: la placa se graba EXACTAMENTE como est\u00e1 escrita la hoja del cliente. "
+    "Cada rengl\u00f3n escrito es un rengl\u00f3n de la placa, en el mismo orden: no unas ni dividas renglones, "
+    "no omitas palabras ni apellidos aunque se repitan, y no agregues tildes ni corrijas la ortograf\u00eda (si dice NESTOR, va NESTOR). "
+    "Si la hoja trae una grilla con 'L\u00ednea 1', 'L\u00ednea 2', etc., cada l\u00ednea escrita es un rengl\u00f3n: "
+    "la que empieza con FAMILIA es titulo_familia; cada l\u00ednea de nombre es una persona y la l\u00ednea de fechas que le sigue son sus fechas. "
+    "Si hay un casillero Manzana, su valor va en seccion. "
+    "Si en 'S\u00edmbolo religioso' hay una cruz dibujada, simb_izq es cruz. "
+    "En 'Tipo de solicitud de grabaci\u00f3n' vale SOLO la opci\u00f3n marcada o rodeada: si la marcada es Nueva, nota_taller va vac\u00edo."
+)
 
 
 def _memorial(medida, ancho, alto):
@@ -28,7 +38,7 @@ def _memorial(medida, ancho, alto):
     return {
         "cliente": "memorial", "cliente_nombre": "Parque Memorial", "cliente_layout": "memorial",
         "medida": medida, "ancho_mm": ancho, "alto_mm": alto,
-        "maquina": CNC, "motor": "layout_memorial", "estado": ACTIVO, "motivo": "", "ocr": "",
+        "maquina": CNC, "motor": "layout_memorial", "estado": ACTIVO, "motivo": "", "ocr": OCR_HOJA,
     }
 
 
@@ -41,7 +51,7 @@ PERFILES = [
         "cliente": "jardin_paz_oeste", "cliente_nombre": "Jard\u00edn de Paz Oeste", "cliente_layout": None,
         "medida": "600x400", "ancho_mm": 600.0, "alto_mm": 400.0,
         "maquina": CNC, "motor": "cotas", "estado": ACTIVO, "motivo": "",
-        "ocr": "La cruz va arriba a la izquierda y la ubicaci\u00f3n abajo a la izquierda. Si la orden lleva cruz, informala en simb_izq.",
+        "ocr": "La cruz va arriba a la izquierda y la ubicaci\u00f3n abajo a la izquierda. " + OCR_HOJA,
         # Si esta lista tiene algo, la vista previa avisa y el DXF pide confirmacion.
         "confirmar": [],
         "cotas": {
@@ -64,7 +74,7 @@ PERFILES = [
         "cliente": "jardin_paz", "cliente_nombre": "Jard\u00edn de Paz", "cliente_layout": None,
         "medida": "400x600", "ancho_mm": 400.0, "alto_mm": 600.0,
         "maquina": CNC, "motor": "cotas", "estado": ACTIVO, "motivo": "",
-        "ocr": "La placa es vertical: cruz arriba al centro y ubicaci\u00f3n abajo a la derecha, solo con n\u00fameros. Si la orden lleva cruz, informala en simb_izq.",
+        "ocr": "La placa es vertical: cruz arriba al centro y ubicaci\u00f3n abajo a la derecha, solo con n\u00fameros. " + OCR_HOJA,
         "confirmar": [],
         "cotas": {
             "fuente": "micross",
