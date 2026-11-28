@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
@@ -37,21 +37,24 @@
         <span style="font-size:11px;color:#94a3b8;font-weight:400">DXF R2000</span>
       </h2>
 
+      <div class="row-2">
+        <div>
+          <label>1. Cliente / Cementerio</label>
+          <select id="cliente" onchange="alCambiarCliente()"></select>
+        </div>
+        <div>
+          <label>2. Medida / Formato</label>
+          <select id="medida_placa" onchange="alCambiarPerfil()"></select>
+        </div>
+      </div>
+      <div id="perfil_info" class="status-ocr" style="margin-bottom:10px"></div>
       <input type="file" id="foto_input" accept="image/*" style="display:none" />
       <button type="button" class="btn btn-ocr" id="btn_ocr" onclick="document.getElementById('foto_input').click()">
         📷 Autocompletar desde Foto de Orden
       </button>
       <div id="status_ocr" class="status-ocr"></div>
 
-      <div class="row-3">
-        <div>
-          <label>Medida Placa</label>
-          <select id="medida_placa" onchange="actualizarPreview()">
-            <option value="600x400" selected>600 x 400 mm</option>
-            <option value="340x340">340 x 340 mm</option>
-            <option value="300x200">300 x 200 mm</option>
-          </select>
-        </div>
+      <div class="row-2">
         <div>
           <label>N° Orden / Partida</label>
           <input type="text" id="orden_id" value="60977" oninput="actualizarPreview()" />
@@ -135,6 +138,7 @@
       <h2>Vista Previa CAM Escala 1:1 (Profundidad Z = 0.5 mm)</h2>
       <div id="alerta_dibujo" class="alerta-dibujo"></div>
       <div id="alerta_taller" class="alerta-taller"></div>
+      <div id="alerta_avisos" class="alerta"></div>
       <div id="alerta_fuente" class="alerta">
         ⚠️ Aún no se detecta SerifMemorial.otf en assets/fuentes/. Mostrando respaldo temporal.
       </div>
@@ -187,6 +191,8 @@
       }));
       return {
         orden_id: document.getElementById('orden_id').value.trim(),
+        cliente: document.getElementById('cliente').value,
+        medida: document.getElementById('medida_placa').value,
         ancho_mm: w,
         alto_mm: h,
         encabezado: document.getElementById('encabezado').value.trim(),
@@ -226,6 +232,7 @@
 
     async function actualizarPreview() {
       actualizarAlertaDibujo();
+      if (!perfilListo()) { mostrarSinPerfil(); return; }
       try {
         const res = await fetch('/api/preview', {
           method: 'POST',
@@ -236,6 +243,7 @@
         if (!res.ok) throw new Error(data.detail || 'Error');
         document.getElementById('preview_box').innerHTML = data.svg;
         document.getElementById('alerta_fuente').style.display = data.serif_activa ? 'none' : 'block';
+        mostrarAvisos(data.avisos || []);
       } catch (err) {
         console.error(err);
       }
@@ -276,6 +284,8 @@
         const fotoLiviana = await comprimirImagen(file, 1400);
         const formData = new FormData();
         formData.append('file', fotoLiviana, 'orden.jpg');
+        formData.append('cliente', document.getElementById('cliente').value);
+        formData.append('medida', document.getElementById('medida_placa').value);
         const res = await fetch('/api/ocr-orden', { method: 'POST', body: formData });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Error OCR');
@@ -321,6 +331,7 @@
       btn.textContent = '⏳ Generando DXF...';
       try {
         const payload = getPayload();
+        if (ULTIMOS_AVISOS.length && !confirm('Hay avisos en esta placa:\n\n' + ULTIMOS_AVISOS.join('\n') + '\n\n\u00bfDescargar el DXF igual?')) return;
         const res = await fetch('/api/generar-dxf', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -348,7 +359,96 @@
       }
     }
 
+    let PERFILES = [];
+    let ULTIMOS_AVISOS = [];
+
+    function perfilActual() {
+      const c = document.getElementById('cliente').value;
+      const m = document.getElementById('medida_placa').value;
+      return PERFILES.find(p => p.cliente === c && p.medida === m && p.estado === 'activo') || null;
+    }
+
+    function perfilListo() {
+      return perfilActual() !== null;
+    }
+
+    function mostrarAvisos(avisos) {
+      ULTIMOS_AVISOS = avisos || [];
+      const box = document.getElementById('alerta_avisos');
+      box.style.display = ULTIMOS_AVISOS.length ? 'block' : 'none';
+      box.textContent = ULTIMOS_AVISOS.length ? '\u26a0\ufe0f ' + ULTIMOS_AVISOS.join(' | ') : '';
+    }
+
+    function mostrarSinPerfil() {
+      document.getElementById('preview_box').innerHTML = '<p style="color:#94a3b8;padding:40px 0">Eleg\u00ed Cliente y Medida para empezar.</p>';
+      mostrarAvisos([]);
+    }
+
+    function actualizarEstadoPerfil() {
+      const p = perfilActual();
+      const c = document.getElementById('cliente').value;
+      const info = document.getElementById('perfil_info');
+      document.getElementById('btn_ocr').disabled = !p;
+      document.getElementById('btn_dxf').disabled = !p;
+      if (p) {
+        info.style.color = '#34d399';
+        info.textContent = '\u2713 ' + p.cliente_nombre + ' \u2014 ' + p.medida_nombre + ' (' + p.orientacion + ') \u2014 ' + p.maquina_nombre;
+        return;
+      }
+      const delCliente = PERFILES.filter(q => q.cliente === c);
+      const sinActivos = delCliente.length > 0 && !delCliente.some(q => q.estado === 'activo');
+      info.style.color = '#fbbf24';
+      info.textContent = sinActivos ? 'Pendiente: ' + delCliente[0].motivo : 'Eleg\u00ed Cliente y Medida antes de subir la foto o cargar la orden.';
+    }
+
+    function alCambiarPerfil() {
+      actualizarEstadoPerfil();
+      actualizarPreview();
+    }
+
+    function alCambiarCliente() {
+      const c = document.getElementById('cliente').value;
+      const sel = document.getElementById('medida_placa');
+      sel.innerHTML = '<option value="">\u2014 Elegir medida \u2014</option>';
+      PERFILES.filter(p => p.cliente === c).forEach(p => {
+        const o = document.createElement('option');
+        o.value = p.medida;
+        o.textContent = p.medida_nombre + (p.estado === 'activo' ? '' : ' (pendiente)');
+        o.disabled = p.estado !== 'activo';
+        if (p.motivo) o.title = p.motivo;
+        sel.appendChild(o);
+      });
+      const activas = PERFILES.filter(p => p.cliente === c && p.estado === 'activo');
+      if (activas.length === 1) sel.value = activas[0].medida;
+      alCambiarPerfil();
+    }
+
+    async function cargarPerfiles() {
+      actualizarEstadoPerfil();
+      const sel = document.getElementById('cliente');
+      try {
+        const res = await fetch('/api/perfiles');
+        const data = await res.json();
+        PERFILES = data.perfiles || [];
+      } catch (err) {
+        console.error(err);
+        PERFILES = [];
+      }
+      sel.innerHTML = '<option value="">\u2014 Elegir cliente \u2014</option>';
+      const vistos = new Set();
+      PERFILES.forEach(p => {
+        if (vistos.has(p.cliente)) return;
+        vistos.add(p.cliente);
+        const o = document.createElement('option');
+        o.value = p.cliente;
+        o.textContent = p.cliente_nombre;
+        sel.appendChild(o);
+      });
+      alCambiarCliente();
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
+      cargarPerfiles();
       setPersonas([{ nombre: 'ENRIQUE TOMAS BATTILANA', fecha_nac: '23.12.1952', fecha_fall: '09.11.2026' }]);
       actualizarPreview();
     });

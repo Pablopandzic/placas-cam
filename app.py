@@ -1,14 +1,16 @@
-﻿import os
+import os
 import re
 import json
 import secrets
 from typing import List
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, status
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 from core.layout import build_plate_geometries
 from core.dxf_writer import write_dxf
+from core.profiles import listar_perfiles, exigir_perfil, contexto_ocr
+from core.layout_cotas import build_plate_cotas
 
 app = FastAPI(title="Placas CAM - Memorial")
 security = HTTPBasic(auto_error=False)
@@ -32,6 +34,8 @@ class PersonaItem(BaseModel):
 
 class OrdenPlaca(BaseModel):
     orden_id: str = "00001"
+    cliente: str = ""
+    medida: str = ""
     ancho_mm: float = 600.0
     alto_mm: float = 400.0
     encabezado: str = "Q.E.P.D."
@@ -47,6 +51,45 @@ class OrdenPlaca(BaseModel):
     seccion: str = ""
     parcela: str = ""
     nota_taller: str = ""
+
+MARGEN_SEGURO_MM = 18.0  # la misma linea punteada que dibuja la vista previa
+
+def _datos_con_perfil(orden):
+    """Exige cliente + medida y toma las dimensiones de core/profiles.py."""
+    perfil = exigir_perfil(orden.cliente, orden.medida)
+    data = orden.model_dump()
+    data["cliente"] = perfil["cliente_layout"]
+    data["ancho_mm"] = perfil["ancho_mm"]
+    data["alto_mm"] = perfil["alto_mm"]
+    return data
+
+def _construir_placa(orden):
+    """Elige el motor segun el perfil: Memorial usa core/layout.py; el resto, cotas exactas."""
+    perfil = exigir_perfil(orden.cliente, orden.medida)
+    data = _datos_con_perfil(orden)
+    if perfil["motor"] == "cotas":
+        return build_plate_cotas(data, perfil)
+    return build_plate_geometries(data)
+
+def _avisos_desborde(geoms):
+    """Control de desborde: texto fuera de la placa, bajo el margen seguro o sobre la ubicacion."""
+    avisos = list(geoms.get("_avisos") or [])
+    W, H = geoms["_dims"]
+    texto = geoms.get("02_TEXTO_GRABADO_Z05")
+    if texto is None or texto.is_empty:
+        return avisos
+    minx, miny, maxx, maxy = texto.bounds
+    if miny < 0 or minx < 0 or maxx > W or maxy > H:
+        avisos.append("EL TEXTO SE SALE DE LA PLACA. Reducir renglones o poner las fechas al lado.")
+    elif miny < MARGEN_SEGURO_MM:
+        avisos.append("El texto baja hasta %.0f mm del borde inferior (margen seguro: %.0f mm)." % (miny, MARGEN_SEGURO_MM))
+    ubic = geoms.get("04_UBICACION_GRABADO_Z05")
+    if ubic is not None and not ubic.is_empty:
+        ux0, uy0, ux1, uy1 = ubic.bounds
+        partes = texto.geoms if hasattr(texto, "geoms") else [texto]
+        if any(p.bounds[1] < uy1 + 5.0 and p.bounds[0] < ux1 + 5.0 and p.bounds[2] > ux0 - 5.0 for p in partes):
+            avisos.append("El texto queda a menos de 5 mm de la ubicaci\u00f3n (sector / secci\u00f3n / parcela).")
+    return avisos
 
 def _geom_to_svg_paths(geom, H: float, color="#111111"):
     if geom is None or geom.is_empty:
@@ -70,10 +113,14 @@ def index():
     with open("web/index.html", "r", encoding="utf-8") as f:
         return f.read()
 
+@app.get("/api/perfiles", dependencies=[Depends(verificar_acceso)])
+def api_perfiles():
+    return {"perfiles": listar_perfiles()}
+
 @app.post("/api/preview", dependencies=[Depends(verificar_acceso)])
 def preview_svg(orden: OrdenPlaca):
     try:
-        geoms = build_plate_geometries(orden.model_dump())
+        geoms = _construir_placa(orden)
         W, H = geoms["_dims"]
         svg_texto = _geom_to_svg_paths(geoms["02_TEXTO_GRABADO_Z05"], H, "#111111")
         has_manual_dib = "dibujo" in (orden.simb_izq, orden.simb_der, orden.simb_inf)
@@ -87,7 +134,7 @@ def preview_svg(orden: OrdenPlaca):
             {svg_simb}
             {svg_ubic}
         </svg>'''
-        return {"svg": svg, "serif_activa": os.path.exists("assets/fuentes/SerifMemorial.otf")}
+        return {"svg": svg, "serif_activa": os.path.exists("assets/fuentes/SerifMemorial.otf"), "avisos": _avisos_desborde(geoms)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -95,7 +142,7 @@ def preview_svg(orden: OrdenPlaca):
 def generar_dxf(orden: OrdenPlaca):
     try:
         os.makedirs("salida", exist_ok=True)
-        geoms = build_plate_geometries(orden.model_dump())
+        geoms = _construir_placa(orden)
         geoms_dxf = {k: v for k, v in geoms.items() if not k.startswith("_")}
         primer_nom = (orden.personas[0].nombre.splitlines()[0] if (orden.personas and orden.personas[0].nombre) else "PLACA")
         safe_name = re.sub(r"[^A-Z0-9_]", "", primer_nom.upper().replace(" ", "_")) or "PLACA"
@@ -110,7 +157,11 @@ def generar_dxf(orden: OrdenPlaca):
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/api/ocr-orden", dependencies=[Depends(verificar_acceso)])
-async def ocr_orden(file: UploadFile = File(...)):
+async def ocr_orden(file: UploadFile = File(...), cliente: str = Form(""), medida: str = Form("")):
+    try:
+        perfil = exigir_perfil(cliente, medida)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise HTTPException(status_code=400, detail="Falta configurar GEMINI_API_KEY en el servidor.")
@@ -140,6 +191,7 @@ Devuelve un único JSON plano:
   "parcela": "ej 253, 9, 13",
   "nota_taller": "PLACA ROTA / URGENTE / AGREGADO si figura"
 }'''
+    prompt = contexto_ocr(perfil) + prompt
     modelos = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
     ultimo_error = ""
     for m in modelos:
