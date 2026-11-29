@@ -314,6 +314,7 @@
         await actualizarPreview();
         status.style.color = '#34d399';
         status.textContent = `✓ Orden cargada (${data.personas.length} persona/s).`;
+        status.textContent += data.modelo_ocr ? ' Le\u00eddo con ' + data.modelo_ocr + '.' : '';
       } catch (err) {
         status.style.color = '#f87171';
         status.textContent = 'Error: ' + err.message;

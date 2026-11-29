@@ -206,6 +206,38 @@ def _place_block_top_down(font_path: str, text: str, cap_h: float, max_w: float,
         cur_top = last_bottom - line_gap
     return (unary_union(geoms).buffer(0) if geoms else None), last_bottom
 
+def _escala_comun_fechas(personas_list, font_path: str, cap_h: float, max_w: float):
+    """Regla del taller: todas las fechas de la placa comparten una sola escala."""
+    factor_comun = 1.0
+    for p in personas_list:
+        fn = _norm_fecha(p.get("fecha_nac", ""))
+        ff = _norm_fecha(p.get("fecha_fall", ""))
+        fec_str = (fn + " " * 6 + ff) if (fn and ff) else (fn or ff)
+        if not fec_str:
+            continue
+        g_tmp = text_to_geom(font_path, fec_str, cap_height_mm=cap_h)
+        if g_tmp is None or g_tmp.is_empty:
+            continue
+        w_tmp = g_tmp.bounds[2] - g_tmp.bounds[0]
+        if w_tmp > max_w and w_tmp > 1e-6:
+            factor_comun = min(factor_comun, max_w / w_tmp)
+    return factor_comun
+
+
+def _bloque_homogeneo(font_path: str, text: str, cap_h: float, max_w: float, center_x: float, top_y: float, line_gap: float = 8.0):
+    """Como _place_block_top_down, pero todos los renglones del bloque comparten una sola escala
+    (regla del taller: frase con frase; no se comprime el espaciado de un renglon solo)."""
+    g, bot = _place_block_top_down(font_path, text, cap_h, float("inf"), center_x, top_y, line_gap)
+    if g is None or g.is_empty:
+        return g, bot
+    ancho = g.bounds[2] - g.bounds[0]
+    if ancho > max_w and ancho > 1e-6:
+        g = scale(g, xfact=max_w / ancho, yfact=max_w / ancho, origin=(center_x, top_y))
+        g = _center_x(g, center_x)
+        bot = g.bounds[1]
+    return g, bot
+
+
 def build_plate_geometries(data: dict):
     cliente = (data.get("cliente") or "memorial").lower().strip()
     es_jardin = (cliente == "jardin_paz")
@@ -300,7 +332,7 @@ def build_plate_geometries(data: dict):
         cur_top_y = cur_top_y - H_QEPD - GAP_QEPD_NOMBRE
 
     if titulo_familia:
-        g_fam, bot_fam = _place_block_top_down(font_main, titulo_familia, 24.0, ancho_util, eje_x_texto, cur_top_y, 8.0)
+        g_fam, bot_fam = _bloque_homogeneo(font_main, titulo_familia, 24.0, ancho_util, eje_x_texto, cur_top_y, 8.0)
         if g_fam is not None and not g_fam.is_empty:
             textos.append(g_fam)
             cur_top_y = bot_fam - 14.0
@@ -309,6 +341,7 @@ def build_plate_geometries(data: dict):
 
     font_nombres = font_sans if en_linea else font_main
     factor_nombres = _escala_comun_nombres(personas, font_nombres, H_NOMBRE, ancho_util, en_linea)
+    factor_fechas = 1.0 if en_linea else _escala_comun_fechas(personas, font_sans, H_FECHA, ancho_util)
     ded_colocada = False
     for idx, p in enumerate(personas):
         nom = (p.get("nombre") or "").strip().upper()
@@ -343,14 +376,17 @@ def build_plate_geometries(data: dict):
             if dedicatoria and dedicatoria_antes_fecha and idx == 0:
                 ded_colocada = True
                 cur_top_y -= GAP_NOMBRE_FECHA
-                g_d, bot_d = _place_block_top_down(font_ded, dedicatoria, H_DEDICATORIA, ancho_util, eje_x_texto, cur_top_y, 8.0)
+                g_d, bot_d = _bloque_homogeneo(font_ded, dedicatoria, H_DEDICATORIA, ancho_util, eje_x_texto, cur_top_y, 8.0)
                 if g_d is not None and not g_d.is_empty:
                     textos.append(g_d)
                     cur_top_y = bot_d
             if fec_str:
                 cur_top_y -= GAP_NOMBRE_FECHA
-                g_f, bot_f = _place_block_top_down(font_sans, fec_str, H_FECHA, ancho_util, eje_x_texto, cur_top_y, 8.0)
+                g_f, bot_f = _place_block_top_down(font_sans, fec_str, H_FECHA, float("inf"), eje_x_texto, cur_top_y, 8.0)
                 if g_f is not None and not g_f.is_empty:
+                    if factor_fechas < 0.999999:
+                        g_f = scale(g_f, xfact=factor_fechas, yfact=factor_fechas, origin=(eje_x_texto, cur_top_y))
+                        bot_f = g_f.bounds[1]
                     g_f = _center_x(g_f, eje_x_texto)
                     textos.append(g_f)
                     cur_top_y = bot_f
@@ -360,7 +396,7 @@ def build_plate_geometries(data: dict):
 
     if dedicatoria and not ded_colocada:
         cur_top_y -= GAP_FECHA_FRASE
-        g_d, bot_d = _place_block_top_down(font_ded, dedicatoria, H_DEDICATORIA, ancho_util, eje_x_texto, cur_top_y, 8.0)
+        g_d, bot_d = _bloque_homogeneo(font_ded, dedicatoria, H_DEDICATORIA, ancho_util, eje_x_texto, cur_top_y, 8.0)
         if g_d is not None and not g_d.is_empty:
             textos.append(g_d)
             cur_top_y = bot_d

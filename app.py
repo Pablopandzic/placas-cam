@@ -71,6 +71,20 @@ def _construir_placa(orden):
         return build_plate_cotas(data, perfil)
     return build_plate_geometries(data)
 
+def _avisos_fechas(orden):
+    """Alarma de lectura: fechas que no cierran (edad negativa o de mas de 110 anios)."""
+    avisos = []
+    for p in orden.personas:
+        a_nac = re.findall(r"\d{4}", p.fecha_nac or "")
+        a_fall = re.findall(r"\d{4}", p.fecha_fall or "")
+        if not a_nac or not a_fall:
+            continue
+        edad = int(a_fall[-1]) - int(a_nac[-1])
+        if edad < 0 or edad > 110:
+            nombre = " ".join((p.nombre or "").split()) or "sin nombre"
+            avisos.append("REVISAR FECHAS de %s: del %s al %s dar\u00eda %d a\u00f1os." % (nombre, a_nac[-1], a_fall[-1], edad))
+    return avisos
+
 def _avisos_desborde(geoms):
     """Control de desborde: texto fuera de la placa, bajo el margen seguro o sobre la ubicacion."""
     avisos = list(geoms.get("_avisos") or [])
@@ -134,7 +148,7 @@ def preview_svg(orden: OrdenPlaca):
             {svg_simb}
             {svg_ubic}
         </svg>'''
-        return {"svg": svg, "serif_activa": os.path.exists("assets/fuentes/SerifMemorial.otf"), "avisos": _avisos_desborde(geoms)}
+        return {"svg": svg, "serif_activa": os.path.exists("assets/fuentes/SerifMemorial.otf"), "avisos": _avisos_desborde(geoms) + _avisos_fechas(orden)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -192,7 +206,7 @@ Devuelve un único JSON plano:
   "nota_taller": "PLACA ROTA / URGENTE / AGREGADO si figura"
 }'''
     prompt = contexto_ocr(perfil) + prompt
-    modelos = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+    modelos = ["gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
     ultimo_error = ""
     for m in modelos:
         try:
@@ -213,6 +227,7 @@ Devuelve un único JSON plano:
                     "fecha_fall": re.sub(r"[/\-]", ".", str(p.get("fecha_fall") or "")).strip(".")
                 })
             return {
+                "modelo_ocr": m,
                 "orden_id": str(data.get("orden_id") or "").strip(),
                 "encabezado": str(data.get("encabezado") or "").upper().strip(),
                 "titulo_familia": str(data.get("titulo_familia") or "").upper().strip(),
